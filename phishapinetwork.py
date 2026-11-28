@@ -7,6 +7,11 @@ import sys
 import webbrowser
 from pyvis.network import Network
 
+API_URL = 'https://api.phishstats.info/api/phishing'
+HEADERS = {'User-Agent': 'github-network-api'}
+if os.environ.get('PHISHSTATS_API_KEY'):
+    HEADERS['X-API-Key'] = os.environ['PHISHSTATS_API_KEY']
+
 def print_usage():
     print("Usage: phishapinetwork.py <column> <compare> <search> [size]")
     print("Examples:")
@@ -30,9 +35,9 @@ def fetch_data(column, compare, search, size):
     try:
         # Setting the timeout to 20 seconds
         r = requests.get(
-            'https://phishstats.info:2096/api/phishing',
+            API_URL,
             params={'_where': f'({column},{compare},{search})', '_sort': '-id', '_size': size},
-            headers={'User-Agent': 'github-network-api'},
+            headers=HEADERS,
             timeout=20  # Timeout set to 20 seconds
         )
         r.raise_for_status()
@@ -43,9 +48,9 @@ def fetch_data(column, compare, search, size):
             # Retry with size 10
             try:
                 r = requests.get(
-                    'https://phishstats.info:2096/api/phishing',
+                    API_URL,
                     params={'_where': f'({column},{compare},{search})', '_sort': '-id', '_size': 10},
-                    headers={'User-Agent': 'github-network-api'}
+                    headers=HEADERS
                 )
                 r.raise_for_status()
                 return r.json(), r.elapsed.total_seconds()

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PhishStats API Network</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"
+          integrity="sha384-yxKDWWf0wwdUj/gPeuL11czrnKFQROnLgY8ll7En9NYoXibgg3C6NK/UDHNtUgWJ"
+          crossorigin="anonymous"></script>
+</head>
+<body>
+  <aside id="sidebar">
+    <header>
+      <h1>PhishStats <span>API Network</span></h1>
+      <div id="api-status" class="muted small">connecting…</div>
+    </header>
+
+    <section>
+      <h2>Add a node</h2>
+      <p class="muted small">Drag a type onto the graph (or click it), type the value and press Enter. The latest 10 results are pulled in.</p>
+      <div id="palette"></div>
+    </section>
+
+    <section>
+      <h2>Graph</h2>
+      <div class="row">
+        <button id="btn-latest" title="Add the 10 newest phishing URLs">Latest 10</button>
+        <button id="btn-fit">Fit</button>
+        <button id="btn-physics" aria-pressed="true">Physics on</button>
+      </div>
+      <div class="row">
+        <button id="btn-export">Export</button>
+        <label class="button" for="file-import">Import</label>
+        <input type="file" id="file-import" accept="application/json" hidden>
+        <button id="btn-clear" class="danger">Clear</button>
+      </div>
+      <input id="filter" type="search" placeholder="Find in graph…" aria-label="Find in graph">
+      <div id="counts" class="muted small"></div>
+    </section>
+
+    <section class="grow">
+      <h2>Activity</h2>
+      <ol id="log"></ol>
+    </section>
+
+    <footer class="muted small">
+      Claude can build this graph through the MCP endpoint <code>/mcp</code>. See the README.
+    </footer>
+  </aside>
+
+  <main id="stage">
+    <div id="network" aria-label="Phishing infrastructure graph"></div>
+    <div id="empty" class="empty">
+      <p>Drag a node type from the sidebar onto this canvas,<br>click <b>Latest 10</b>, or ask Claude to build the graph.</p>
+      <p class="muted small">Click a node to inspect it. Double-click to pull its next 10 results.</p>
+    </div>
+    <form id="prompt" hidden>
+      <label id="prompt-label" for="prompt-input"></label>
+      <input id="prompt-input" autocomplete="off" spellcheck="false" required>
+      <div class="row">
+        <button type="submit" class="primary">Add &amp; search</button>
+        <button type="button" id="prompt-only">Add only</button>
+        <button type="button" id="prompt-cancel">Cancel</button>
+      </div>
+    </form>
+    <div id="toast" hidden></div>
+  </main>
+
+  <aside id="details" hidden>
+    <div class="details-head">
+      <span id="d-type" class="chip"></span>
+      <button id="d-close" class="icon" aria-label="Close details">×</button>
+    </div>
+    <div id="d-value" class="mono"></div>
+    <div class="row">
+      <button id="d-expand" class="primary"></button>
+      <button id="d-copy">Copy</button>
+      <a id="d-open" class="button" target="_blank" rel="noopener noreferrer" hidden>PhishStats ↗</a>
+      <button id="d-remove" class="danger">Remove</button>
+    </div>
+    <p id="d-expand-note" class="muted small"></p>
+    <dl id="d-props"></dl>
+    <h3><span id="d-nb-count"></span> neighbors</h3>
+    <ul id="d-neighbors"></ul>
+  </aside>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
