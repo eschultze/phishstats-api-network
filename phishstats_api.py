@@ -116,12 +116,21 @@ class PhishStatsClient:
 
     async def records_by_hashes(self, hashes: list[str]) -> list[dict[str, Any]]:
         hashes = [h for h in dict.fromkeys(hashes) if h]
-        out: list[dict[str, Any]] = []
+        # The phishing table can hold several rows for one hash (the same URL submitted twice),
+        # so asking for exactly len(chunk) rows let a duplicate push a page out of the results.
+        # Over-fetch, keep the newest row per hash, and look up any hash still missing on its own.
+        found: dict[str, dict[str, Any]] = {}
         for i in range(0, len(hashes), 20):
             chunk = hashes[i:i + 20]
             where = "~or".join(cond("hash", "eq", h) for h in chunk)
-            out.extend(await self._get("phishing", where, size=len(chunk), fields=RECORD_FIELDS))
-        return out
+            for r in await self._get("phishing", where, size=100, fields=RECORD_FIELDS):
+                found.setdefault(r.get("hash"), r)
+            for h in chunk:
+                if h not in found:
+                    rows = await self._get("phishing", cond("hash", "eq", h), size=1, fields=RECORD_FIELDS)
+                    if rows:
+                        found[h] = rows[0]
+        return [found[h] for h in hashes if h in found]
 
     # --- phishing_details ----------------------------------------------
     async def details(self, url_hash: str) -> dict[str, Any] | None:
