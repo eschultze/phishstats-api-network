@@ -29,7 +29,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from graph import ACTOR, NODE_TYPES, Graph
 from phishstats_api import ApiError, PhishStatsClient
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 STATIC = Path(__file__).parent / "static"
 
 
@@ -45,7 +45,27 @@ def load_dotenv(path: Path) -> None:
         os.environ.setdefault(k.strip(), v.strip().strip("'\""))
 
 
-load_dotenv(Path(__file__).parent / ".env")
+ENV_FILE = Path(__file__).parent / ".env"
+KEY_VAR = "PHISHSTATS_API_KEY"
+
+
+def save_key_to_env(key: str, path: Path = ENV_FILE) -> None:
+    """Write PHISHSTATS_API_KEY=<key> into .env (gitignored), keeping its other lines."""
+    lines = path.read_text().splitlines() if path.is_file() else [
+        "# PhishStats API key, saved from the graph UI. This file is gitignored; never commit it."]
+    entry = f"{KEY_VAR}={key}"
+    for i, line in enumerate(lines):
+        name = line.strip().removeprefix("export ").split("=", 1)[0].strip()
+        if name in (KEY_VAR, "PHISHSTATS_API") and "=" in line and not line.lstrip().startswith("#"):
+            lines[i] = entry
+            break
+    else:
+        lines.append(entry)
+    path.write_text("\n".join(lines) + "\n")
+    path.chmod(0o600)
+
+
+load_dotenv(ENV_FILE)
 client = PhishStatsClient()
 graph = Graph(client)
 
@@ -226,6 +246,30 @@ async def static(request: Request) -> Response:
 async def meta(request: Request) -> Response:
     return JSONResponse({"version": VERSION, "types": NODE_TYPES, "authenticated": client.authenticated,
                          "api_calls": client.calls})
+
+
+@mcp.custom_route("/api/key", methods=["POST"])
+async def post_key(request: Request) -> Response:
+    """Set the API key from the UI. The key is never sent back to the browser.
+    The API answers an unknown key like an anonymous request, so it cannot be verified here."""
+    try:
+        b = await _json(request)
+        key = str(b.get("key") or "").strip()
+        if not key or len(key) > 256 or not key.isprintable() or any(c.isspace() for c in key):
+            raise ValueError("That does not look like an API key (no spaces, up to 256 characters).")
+        client.set_key(key)
+        os.environ[KEY_VAR] = key
+        saved = False
+        if b.get("remember"):
+            try:
+                save_key_to_env(key)
+                saved = True
+            except OSError as e:
+                graph.status(f"API key set for this session, but .env could not be written: {e.strerror}", "warn")
+        graph.status("API key set" + (" and saved to .env" if saved else " for this session"))
+        return JSONResponse({"authenticated": True, "saved": saved})
+    except ValueError as e:
+        return _err(e)
 
 
 @mcp.custom_route("/api/graph", methods=["GET"])

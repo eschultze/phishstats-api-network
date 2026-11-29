@@ -21,7 +21,10 @@ python app.py               # http://127.0.0.1:5000
 
 Without a key the API allows 50 calls a day per IP. A free account key raises that to 150
 ([create one here](https://phishstats.info/settings/api-keys)); Premium and Enterprise keys get more.
+If no key is found at startup, the page asks you to paste one (optionally saving it to `.env`)
+or to continue without; the key badge in the sidebar header lets you add or replace it later.
 The key stays on the server side of this app and is never sent to the browser.
+(An unknown key is answered like an anonymous request, so the app cannot verify a key for you.)
 
 ## Using the graph
 
@@ -117,3 +120,6 @@ v0.4 - Enhanced error handling, added dynamic timeout management, support for op
 v3.0 - Live web graph with drag-and-drop nodes and click-to-expand, phishing_details and
 phishing_requests pivots (trackers, favicon/body hashes, contacted hosts, files), MCP endpoint so
 Claude can build the graph, API key support for api.phishstats.info.
+
+v3.1 - UI restyled to the phishstats.info visual identity (colors, Geist type, logo); the UI
+prompts for an API key when none is configured.

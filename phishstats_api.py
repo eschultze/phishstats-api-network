@@ -59,12 +59,18 @@ def cond(field: str, op: str, value: str) -> str:
 class PhishStatsClient:
     def __init__(self) -> None:
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-        key = api_key()
-        if key:
-            headers["X-API-Key"] = key
-        self.authenticated = bool(key)
         self._http = httpx.AsyncClient(base_url=API_BASE, headers=headers, timeout=30)
+        self.authenticated = False
+        self.set_key(api_key())
         self.calls = 0  # API calls made by this process (each one counts against the daily quota)
+
+    def set_key(self, key: str | None) -> None:
+        """Use `key` for every following request (None goes back to anonymous)."""
+        if key:
+            self._http.headers["X-API-Key"] = key
+        else:
+            self._http.headers.pop("X-API-Key", None)
+        self.authenticated = bool(key)
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -87,10 +93,10 @@ class PhishStatsClient:
         except httpx.HTTPError as e:
             raise ApiError(f"Could not reach the PhishStats API: {type(e).__name__}")
         if r.status_code == 429:
-            hint = "" if self.authenticated else " Set PHISHSTATS_API_KEY for a higher quota (free account: 150/day)."
+            hint = "" if self.authenticated else " Add an API key for a higher quota (free account: 150/day)."
             raise ApiError("PhishStats API daily quota reached (HTTP 429)." + hint)
         if r.status_code in (401, 403):
-            raise ApiError(f"PhishStats API refused the request (HTTP {r.status_code}). Check PHISHSTATS_API_KEY.")
+            raise ApiError(f"PhishStats API refused the request (HTTP {r.status_code}). Check your API key.")
         if r.status_code >= 400:
             raise ApiError(f"PhishStats API error HTTP {r.status_code} on {resource}.")
         try:

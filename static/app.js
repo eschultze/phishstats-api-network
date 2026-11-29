@@ -18,16 +18,21 @@ const raw = new Map();        // node id -> node JSON from the server
 const busy = new Set();       // node ids being expanded
 let selected = null;
 let physicsOn = true;
+let authenticated = null;    // null until /api/meta answers
+
+// phishstats.info palette (keep in sync with style.css)
+const C = { bg: "#121316", fg: "#ecedee", edge: "rgba(255,255,255,0.14)", violet: "#8468f5", violet2: "#a594f9" };
+const SKIP_KEY = "phishstats-network:skip-api-key";
 
 const network = new vis.Network($("network"), { nodes, edges }, {
   autoResize: true,
   nodes: {
     size: 14,
-    font: { color: "#f8f8f2", size: 12, strokeWidth: 3, strokeColor: "#282a36" },
+    font: { color: C.fg, size: 12, face: "Geist, system-ui, sans-serif", strokeWidth: 3, strokeColor: C.bg },
     borderWidth: 1,
   },
   edges: {
-    color: { color: "#44475a", highlight: "#bd93f9", hover: "#6272a4" },
+    color: { color: C.edge, highlight: C.violet2, hover: C.violet },
     width: 1, smooth: false,
   },
   physics: {
@@ -52,6 +57,8 @@ async function api(path, body) {
 }
 
 function log(message, level = "info") {
+  // Running out of anonymous quota is the moment a key matters: offer it again.
+  if (level === "error" && authenticated === false && /quota/i.test(message)) setTimeout(openKeyDialog, 0);
   const li = el("li", level);
   li.append(el("time", null, new Date().toLocaleTimeString()), document.createTextNode(message));
   $("log").prepend(li);
@@ -90,11 +97,11 @@ function toVis(n) {
     label: (loading ? "⟳ " : "") + n.label,
     shape: n.shape || "dot",
     color: {
-      background: n.color, border: expanded ? "#f8f8f2" : n.color,
-      highlight: { background: n.color, border: "#f8f8f2" }, hover: { background: n.color, border: "#f8f8f2" },
+      background: n.color, border: expanded ? C.fg : n.color,
+      highlight: { background: n.color, border: C.fg }, hover: { background: n.color, border: C.fg },
     },
     borderWidth: expanded ? 3 : 1,
-    font: n.shape === "box" ? { color: "#1e1f29", strokeWidth: 0 } : undefined,
+    font: n.shape === "box" ? { color: C.bg, strokeWidth: 0 } : undefined,
     opacity: n.exhausted && n.type !== "url" ? 0.75 : 1,
     title: tooltip(n),
   };
@@ -177,9 +184,57 @@ function refreshMetaSoon() { clearTimeout(metaTimer); metaTimer = setTimeout(ref
 async function refreshMeta() {
   try {
     const m = await api("/api/meta");
-    $("api-status").textContent = `v${m.version} · API key ${m.authenticated ? "set" : "not set (50/day)"} · ${m.api_calls} API calls`;
+    $("api-status").textContent = `v${m.version} · ${m.api_calls} API calls`;
+    setAuthenticated(m.authenticated);
   } catch { /* server restarting */ }
 }
+
+// ---------------------------------------------------------------- API key
+function setAuthenticated(on) {
+  authenticated = on;
+  const b = $("btn-key");
+  b.hidden = false;
+  b.classList.toggle("ok", on);
+  $("key-label").textContent = on ? "API key set" : "No API key · 50/day";
+  b.title = on ? "Replace the API key" : "Add a PhishStats API key";
+}
+
+function openKeyDialog() {
+  const d = $("key-dialog");
+  if (d.open) return;
+  $("key-title").textContent = authenticated ? "Replace your API key" : "Add your API key";
+  $("key-error").hidden = true;
+  $("key-input").value = "";
+  d.showModal();
+  $("key-input").focus();
+}
+
+function skipKey() {
+  try { sessionStorage.setItem(SKIP_KEY, "1"); } catch { /* storage blocked */ }
+  $("key-dialog").close();
+  log("Continuing without an API key (anonymous quota: 50 calls/day)", "warn");
+}
+
+$("key-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const key = $("key-input").value.trim();
+  const err = $("key-error");
+  if (!key) { err.textContent = "Paste a key, or continue without one."; err.hidden = false; return; }
+  const btn = $("key-save");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/key", { key, remember: $("key-remember").checked });
+    $("key-input").value = "";
+    $("key-dialog").close();
+    setAuthenticated(r.authenticated);
+    toast(r.saved ? "API key saved to .env" : "API key set for this session");
+  } catch (ex) {
+    err.textContent = ex.message; err.hidden = false;
+  } finally { btn.disabled = false; }
+});
+$("key-skip").onclick = skipKey;
+$("key-dialog").addEventListener("cancel", (e) => { e.preventDefault(); skipKey(); }); // Esc = continue without
+$("btn-key").onclick = openKeyDialog;
 
 // ---------------------------------------------------------------- actions
 async function expand(id) {
@@ -368,6 +423,10 @@ $("filter").addEventListener("input", (e) => {
 (async function init() {
   const m = await api("/api/meta");
   TYPES = m.types;
+  setAuthenticated(m.authenticated);
+  let skipped = false;
+  try { skipped = sessionStorage.getItem(SKIP_KEY) === "1"; } catch { /* storage blocked */ }
+  if (!m.authenticated && !skipped) openKeyDialog();
   const pal = $("palette");
   for (const [type, t] of Object.entries(TYPES)) {
     const chip = el("div", "chip");

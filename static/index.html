@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PhishStats API Network</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/png" href="/static/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="/static/style.css">
   <script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"
           integrity="sha384-yxKDWWf0wwdUj/gPeuL11czrnKFQROnLgY8ll7En9NYoXibgg3C6NK/UDHNtUgWJ"
@@ -13,8 +16,16 @@
 <body>
   <aside id="sidebar">
     <header>
-      <h1>PhishStats <span>API Network</span></h1>
-      <div id="api-status" class="muted small">connecting…</div>
+      <div class="brand">
+        <img src="/static/logo.png" alt="" width="28" height="28">
+        <h1>PhishStats <span>API Network</span></h1>
+      </div>
+      <div class="status-row">
+        <div id="api-status" class="muted small">connecting…</div>
+        <button id="btn-key" class="key-badge" type="button" hidden>
+          <span class="dot"></span><span id="key-label">No API key</span>
+        </button>
+      </div>
     </header>
 
     <section>
@@ -85,6 +96,30 @@
     <h3><span id="d-nb-count"></span> neighbors</h3>
     <ul id="d-neighbors"></ul>
   </aside>
+
+  <dialog id="key-dialog" aria-labelledby="key-title">
+    <form id="key-form" method="dialog">
+      <img class="key-logo" src="/static/logo.png" alt="" width="40" height="40">
+      <p class="eyebrow">PhishStats API</p>
+      <h2 id="key-title">Add your API key</h2>
+      <p class="muted">No API key was found, so requests run anonymously with a quota of
+        <b>50 calls/day</b>. A free PhishStats account raises it to <b>150/day</b>
+        (Premium 1,000 · Enterprise 10,000).</p>
+      <label for="key-input" class="field-label">API key</label>
+      <input id="key-input" type="password" autocomplete="off" spellcheck="false"
+             placeholder="Paste your key here">
+      <label class="check"><input id="key-remember" type="checkbox" checked>
+        Remember on this computer (saved to <code>.env</code>)</label>
+      <p id="key-error" class="error small" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="submit" id="key-save" class="primary">Use this key</button>
+        <button type="button" id="key-skip">Continue without a key</button>
+      </div>
+      <p class="muted small">No key yet? Create one at
+        <a href="https://phishstats.info/settings/api-keys" target="_blank" rel="noopener noreferrer">phishstats.info/settings/api-keys</a>.
+        The key stays on this computer and is never sent back to the browser.</p>
+    </form>
+  </dialog>
 
   <script src="/static/app.js"></script>
 </body>
