@@ -277,20 +277,38 @@ async def get_graph(request: Request) -> Response:
     return JSONResponse(graph.snapshot())
 
 
+# Set on Ctrl+C so the never-ending event streams finish and the server can stop.
+SHUTDOWN = asyncio.Event()
+
+
+class Server(uvicorn.Server):
+    def handle_exit(self, sig, frame) -> None:
+        super().handle_exit(sig, frame)
+        try:  # signal handlers run on the event loop's thread, between callbacks
+            asyncio.get_running_loop().call_soon_threadsafe(SHUTDOWN.set)
+        except RuntimeError:
+            pass
+
+
 @mcp.custom_route("/api/events", methods=["GET"])
 async def events(request: Request) -> Response:
     q = graph.subscribe()
 
     async def stream():
+        stop = asyncio.ensure_future(SHUTDOWN.wait())
         try:
             yield "retry: 2000\n\n"
-            while True:
-                try:
-                    ev = await asyncio.wait_for(q.get(), timeout=15)
-                    yield f"data: {json.dumps(ev, default=str)}\n\n"
-                except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
+            while not SHUTDOWN.is_set():
+                get = asyncio.ensure_future(q.get())
+                done, _ = await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
+                if get in done:
+                    yield f"data: {json.dumps(get.result(), default=str)}\n\n"
+                else:
+                    get.cancel()
+                    if stop not in done:
+                        yield ": keepalive\n\n"
         finally:
+            stop.cancel()
             graph.unsubscribe(q)
 
     return StreamingResponse(stream(), media_type="text/event-stream",
@@ -399,7 +417,15 @@ def main() -> None:
     print(f"  Graph UI : http://{args.host}:{args.port}/")
     print(f"  MCP      : http://{args.host}:{args.port}/mcp")
     print(f"  API key  : {'set' if client.authenticated else 'not set (anonymous quota: 50 calls/day)'}")
-    uvicorn.run(build_app(args.host, args.port), host=args.host, port=args.port, log_level="warning")
+    # Browser tabs and MCP clients hold long-lived streams open. Ours end on SHUTDOWN; the
+    # timeout cancels anything else, so Ctrl+C never waits on an open tab.
+    config = uvicorn.Config(build_app(args.host, args.port), host=args.host, port=args.port,
+                            log_level="warning", timeout_graceful_shutdown=3)
+    try:
+        Server(config).run()
+    except KeyboardInterrupt:
+        pass
+    print("Stopped.")
 
 
 if __name__ == "__main__":
