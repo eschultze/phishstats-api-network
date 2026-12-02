@@ -23,6 +23,12 @@ let authenticated = null;    // null until /api/meta answers
 // phishstats.info palette (keep in sync with style.css)
 const C = { bg: "#121316", fg: "#ecedee", edge: "rgba(255,255,255,0.14)", violet: "#8468f5", violet2: "#a594f9" };
 const SKIP_KEY = "phishstats-network:skip-api-key";
+const MATCH_KEY = "phishstats-network:match:"; // + type: last equals/contains choice
+
+// A "contains" node is a search (e.g. host contains paypal), not an entity.
+const isSearch = (n) => n.match === "like";
+const isPage = (n) => n.type === "url" && !isSearch(n);
+const kindOf = (n) => ((TYPES[n.type] || {}).label || n.type) + (isSearch(n) ? " contains" : "");
 
 const network = new vis.Network($("network"), { nodes, edges }, {
   autoResize: true,
@@ -76,13 +82,13 @@ function toast(message) {
 
 function tooltip(n) {
   const d = el("div");
-  d.append(el("b", null, (TYPES[n.type] || {}).label || n.type));
+  d.append(el("b", null, kindOf(n)));
   d.append(el("div", "mono", n.props.url || n.value));
   for (const k of ["title", "date", "score", "ip", "asn", "isp", "countryname", "name", "n_times_seen"]) {
     const v = n.props[k];
     if (v !== undefined && v !== null && v !== "" && v !== n.value) d.append(el("div", null, `${k}: ${v}`));
   }
-  const hint = n.type === "url"
+  const hint = isPage(n)
     ? (n.pages_loaded ? "enriched" : "double-click to enrich")
     : (n.exhausted ? "no more results" : `double-click: ${n.pages_loaded ? "next" : "last"} 10 results`);
   d.append(el("div", "muted", hint));
@@ -102,7 +108,7 @@ function toVis(n) {
     },
     borderWidth: expanded ? 3 : 1,
     font: n.shape === "box" ? { color: C.bg, strokeWidth: 0 } : undefined,
-    opacity: n.exhausted && n.type !== "url" ? 0.75 : 1,
+    opacity: n.exhausted && !isPage(n) ? 0.75 : 1,
     title: tooltip(n),
   };
 }
@@ -113,9 +119,8 @@ function edgeVis(e) {
 
 function updateCounts() {
   const byType = {};
-  raw.forEach((n) => { byType[n.type] = (byType[n.type] || 0) + 1; });
-  const parts = Object.entries(byType).sort((a, b) => b[1] - a[1])
-    .map(([t, c]) => `${c} ${(TYPES[t] || {}).label || t}`);
+  raw.forEach((n) => { const k = kindOf(n); byType[k] = (byType[k] || 0) + 1; });
+  const parts = Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${c} ${k}`);
   $("counts").textContent = `${raw.size} nodes, ${edges.length} links` + (parts.length ? ` · ${parts.join(", ")}` : "");
   $("empty").hidden = raw.size > 0;
 }
@@ -240,8 +245,8 @@ $("btn-key").onclick = openKeyDialog;
 async function expand(id) {
   const n = raw.get(id);
   if (!n || busy.has(id)) return;
-  if (n.type === "url" && n.pages_loaded) { log(`${n.label} is already enriched`); return; }
-  if (n.exhausted && n.type !== "url") { log(`${n.label}: no more results`); return; }
+  if (isPage(n) && n.pages_loaded) { log(`${n.label} is already enriched`); return; }
+  if (n.exhausted && !isPage(n)) { log(`${n.label}: no more results`); return; }
   busy.add(id); nodes.update(toVis(n)); if (selected === id) showDetails(id);
   try { await api("/api/expand", { id, size: 10 }); }
   catch (e) { log(e.message, "error"); }
@@ -252,9 +257,9 @@ async function expand(id) {
   }
 }
 
-async function addNode(type, value, pos, doExpand) {
+async function addNode(type, value, match, pos, doExpand) {
   try {
-    const r = await api("/api/nodes", { type, value, x: pos && pos.x, y: pos && pos.y, expand: doExpand, size: 10 });
+    const r = await api("/api/nodes", { type, value, match, x: pos && pos.x, y: pos && pos.y, expand: doExpand, size: 10 });
     const id = r.node;
     if (id && raw.has(id)) focusNode(id);
   } catch (e) { log(e.message, "error"); }
@@ -276,17 +281,18 @@ function showDetails(id) {
   const t = TYPES[n.type] || {};
   $("details").hidden = false;
   const chip = $("d-type");
-  chip.replaceChildren(swatch(n.color), document.createTextNode(t.label || n.type));
+  chip.replaceChildren(swatch(n.color), document.createTextNode(kindOf(n)));
   $("d-value").textContent = n.props.url || n.value;
 
   const btn = $("d-expand");
-  const isUrl = n.type === "url";
+  const isUrl = isPage(n);
   btn.disabled = busy.has(id) || (isUrl ? n.pages_loaded > 0 : n.exhausted);
   btn.textContent = busy.has(id) ? "Loading…"
     : isUrl ? (n.pages_loaded ? "Enriched" : "Enrich page")
     : n.exhausted ? "No more results"
     : n.pages_loaded ? `Next 10 (page ${n.pages_loaded + 1})` : "Pull last 10";
-  $("d-expand-note").textContent = t.expand ? `Pulls ${t.expand}.` : "";
+  const does = isSearch(n) ? t.expand_contains : t.expand;
+  $("d-expand-note").textContent = does ? `Pulls ${does}.` : "";
 
   const open = $("d-open");
   const hash = n.props.hash || (isUrl && /^[0-9a-f]{64}$/.test(n.value) ? n.value : null);
@@ -322,16 +328,36 @@ function swatch(color) { const s = el("span", "swatch"); s.style.background = co
 
 // ---------------------------------------------------------------- add-node prompt
 let pending = null; // {type, pos}
+const matchRadios = () => [...document.querySelectorAll('#prompt-match input[name="match"]')];
+const promptMatch = () => (pending && TYPES[pending.type].contains
+  ? matchRadios().find((r) => r.checked).value : "eq");
+
+function updatePromptHint() {
+  const t = TYPES[pending.type];
+  const like = promptMatch() === "like";
+  $("prompt-label").textContent = like ? `Contains: ${t.contains}` : `Equals: ${t.hint}`;
+  $("prompt-input").placeholder = like ? "text to search for" : "";
+}
+
 function openPrompt(type, domX, domY) {
   const t = TYPES[type];
   const stage = $("stage").getBoundingClientRect();
   const x = domX ?? stage.width / 2, y = domY ?? stage.height / 3;
   pending = { type, pos: network.DOMtoCanvas({ x, y }) };
   const f = $("prompt");
-  $("prompt-label").textContent = `${t.label}: ${t.hint}`;
+  $("prompt-title").replaceChildren(swatch(t.color), document.createTextNode(t.label));
+  const canContain = Boolean(t.contains);
+  $("prompt-match").hidden = !canContain;
+  if (canContain) {
+    let last = "eq";
+    try { last = localStorage.getItem(MATCH_KEY + type) || "eq"; } catch { /* storage blocked */ }
+    matchRadios().forEach((r) => { r.checked = r.value === last; });
+    if (!matchRadios().some((r) => r.checked)) matchRadios()[0].checked = true;
+  }
+  updatePromptHint();
   $("prompt-input").value = "";
   f.style.left = `${Math.min(Math.max(8, x - 160), stage.width - 330)}px`;
-  f.style.top = `${Math.min(Math.max(8, y - 20), stage.height - 140)}px`;
+  f.style.top = `${Math.min(Math.max(8, y - 20), stage.height - 190)}px`;
   f.hidden = false;
   $("prompt-input").focus();
 }
@@ -340,9 +366,14 @@ function submitPrompt(doExpand) {
   const v = $("prompt-input").value.trim();
   if (!pending || !v) return;
   const { type, pos } = pending;
+  const match = promptMatch();
+  if (TYPES[type].contains) {
+    try { localStorage.setItem(MATCH_KEY + type, match); } catch { /* storage blocked */ }
+  }
   closePrompt();
-  addNode(type, v, pos, doExpand);
+  addNode(type, v, match, pos, doExpand);
 }
+matchRadios().forEach((r) => r.addEventListener("change", () => { updatePromptHint(); $("prompt-input").focus(); }));
 $("prompt").addEventListener("submit", (e) => { e.preventDefault(); submitPrompt(true); });
 $("prompt-only").onclick = () => submitPrompt(false);
 $("prompt-cancel").onclick = closePrompt;
@@ -433,7 +464,9 @@ $("filter").addEventListener("input", (e) => {
     chip.draggable = true;
     chip.tabIndex = 0;
     chip.setAttribute("role", "button");
-    chip.title = `${t.hint}\nExpands to: ${t.expand}`;
+    chip.title = t.contains
+      ? `Equals: ${t.hint}\nContains: ${t.contains}\nExpands to: ${t.expand}`
+      : `${t.hint}\nExpands to: ${t.expand}`;
     chip.append(swatch(t.color), document.createTextNode(t.label));
     chip.addEventListener("dragstart", (e) => {
       e.dataTransfer.setData("application/x-phishstats-type", type);

@@ -129,7 +129,21 @@ input[type="checkbox"] { accent-color: var(--primary); margin: 0; }
   border: 1px solid var(--primary); border-radius: var(--radius); padding: 12px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
 }
-#prompt label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+#prompt > label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.prompt-title { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; margin-bottom: 10px; }
+.seg {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin-bottom: 10px;
+  background: var(--bg-1); border: 1px solid var(--input-line); border-radius: var(--radius); padding: 2px;
+}
+.seg label { position: relative; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span {
+  display: block; text-align: center; padding: 4px 8px; border-radius: 3px;
+  font-size: 12.5px; font-weight: 500; color: var(--muted); transition: background-color .15s, color .15s;
+}
+.seg label:hover span { color: var(--fg); }
+.seg input:checked + span { background: var(--primary); color: #fff; }
+.seg input:focus-visible + span { box-shadow: 0 0 0 1px var(--primary-2); }
 #prompt input { margin-bottom: 10px; }
 #toast {
   position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);

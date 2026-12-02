@@ -24,12 +24,12 @@ import uvicorn
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 
 from graph import ACTOR, NODE_TYPES, Graph
 from phishstats_api import ApiError, PhishStatsClient
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 STATIC = Path(__file__).parent / "static"
 
 
@@ -74,7 +74,7 @@ This server draws a live phishing-infrastructure graph in the user's browser
 (http://127.0.0.1:5000). Every tool call updates the open page immediately.
 
 Typical workflow:
-1. Seed the graph: graph_add(type, value) with e.g. type="url_contains", value="paypal",
+1. Seed the graph: graph_add(type, value) with e.g. type="url", value="paypal", match="contains",
    or pass records you already got from the PhishStats MCP (search_phishing, get_latest, ...)
    to graph_add_records.
 2. Call graph_summary to see shared pivots (IPs, hosts, trackers, files used by more than one URL).
@@ -97,16 +97,20 @@ def _api_error(e: Exception) -> dict[str, Any]:
 # MCP tools
 # ---------------------------------------------------------------------------
 @mcp.tool()
-async def graph_add(type: str, value: str, expand: bool = True, size: int = 10) -> dict[str, Any]:
+async def graph_add(type: str, value: str, match: str = "equals", expand: bool = True,
+                    size: int = 10) -> dict[str, Any]:
     """Add a node to the live graph and (by default) pull its latest `size` results.
 
-    type is one of: url, url_contains, title, host, domain, ip, asn, country, tld,
+    type is one of: url, title, host, domain, ip, asn, country, tld,
     gtm, ga, fbpixel, favicon, body, req_host, file.
-    Examples: ("url_contains", "paypal"), ("ip", "104.21.63.133"), ("asn", "AS13335"),
-    ("gtm", "GTM-ABC1234"), ("domain", "example.com"), ("country", "BR").
+    match is "equals" (default) or "contains". "contains" works for url, title, host,
+    domain, tld and req_host, and adds a search node rather than an entity.
+    Examples: ("url", "paypal", "contains"), ("title", "suspended", "contains"),
+    ("ip", "104.21.63.133"), ("asn", "AS13335"), ("gtm", "GTM-ABC1234"),
+    ("domain", "example.com"), ("country", "BR").
     """
     try:
-        node = graph.add_node(type, value)
+        node = graph.add_node(type, value, match=match)
         if node is None:
             return {"error": "empty value"}
         graph.flush()
@@ -187,7 +191,7 @@ async def graph_find(text: str, limit: int = 20) -> list[dict[str, Any]]:
     """Find node ids whose value or label contains `text` (case-insensitive)."""
     t = text.lower()
     hits = [n for n in graph.nodes.values() if t in n.value.lower() or t in n.label.lower()]
-    return [{"id": n.id, "type": n.type, "label": n.label} for n in hits[:limit]]
+    return [{"id": n.id, "type": n.type, "kind": n.kind, "label": n.label} for n in hits[:limit]]
 
 
 @mcp.tool()
@@ -228,9 +232,18 @@ def _err(e: Exception, status: int = 400) -> JSONResponse:
     return JSONResponse({"error": str(e)}, status_code=502 if isinstance(e, ApiError) else status)
 
 
+# Revalidate on every load (a cheap 304 when unchanged), so edits show up without a hard reload.
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 @mcp.custom_route("/", methods=["GET"])
 async def index(request: Request) -> Response:
-    return FileResponse(STATIC / "index.html")
+    # The ?v= suffix gives every release new asset URLs, so browsers holding an
+    # older app.js / style.css in cache cannot keep using them after an update.
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for asset in ("/static/app.js", "/static/style.css"):
+        html = html.replace(f'"{asset}"', f'"{asset}?v={VERSION}"')
+    return HTMLResponse(html, headers=NO_CACHE)
 
 
 @mcp.custom_route("/static/{name}", methods=["GET"])
@@ -239,7 +252,7 @@ async def static(request: Request) -> Response:
     path = (STATIC / name).resolve()
     if path.parent != STATIC.resolve() or not path.is_file():
         return Response(status_code=404)
-    return FileResponse(path)
+    return FileResponse(path, headers=NO_CACHE)
 
 
 @mcp.custom_route("/api/meta", methods=["GET"])
@@ -319,7 +332,8 @@ async def events(request: Request) -> Response:
 async def post_node(request: Request) -> Response:
     try:
         b = await _json(request)
-        node = graph.add_node(str(b.get("type")), b.get("value"), x=b.get("x"), y=b.get("y"))
+        node = graph.add_node(str(b.get("type")), b.get("value"), x=b.get("x"), y=b.get("y"),
+                              match=b.get("match") or "eq")
         if node is None:
             raise ValueError("empty value")
         graph.flush()

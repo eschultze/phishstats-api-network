@@ -30,7 +30,7 @@
 
     <section>
       <h2>Add a node</h2>
-      <p class="muted small">Drag a type onto the graph (or click it), type the value and press Enter. The latest 10 results are pulled in.</p>
+      <p class="muted small">Drag a type onto the graph (or click it), choose <b>equals</b> or <b>contains</b> where offered, type the value and press Enter. The latest 10 results are pulled in.</p>
       <div id="palette"></div>
     </section>
 
@@ -68,6 +68,11 @@
       <p class="muted small">Click a node to inspect it. Double-click to pull its next 10 results.</p>
     </div>
     <form id="prompt" hidden>
+      <div id="prompt-title" class="prompt-title"></div>
+      <div id="prompt-match" class="seg" role="radiogroup" aria-label="Match" hidden>
+        <label><input type="radio" name="match" value="eq" checked><span>Equals</span></label>
+        <label><input type="radio" name="match" value="like"><span>Contains</span></label>
+      </div>
       <label id="prompt-label" for="prompt-input"></label>
       <input id="prompt-input" autocomplete="off" spellcheck="false" required>
       <div class="row">

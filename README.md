@@ -30,6 +30,9 @@ The key stays on the server side of this app and is never sent to the browser.
 
 - **Drag a node type** from the sidebar onto the canvas (or click it), type the value and press
   Enter. The node is added and its **latest 10 results** are pulled in.
+- For URL, page title, host, domain, TLD and contacted host, the prompt lets you pick
+  **Equals** or **Contains**. *Contains* adds a search node (a star, labelled `*text*`) that links
+  to the matching URLs. The prompt remembers your last choice for each type.
 - **Click a node** to see its properties and neighbors. **Double-click** (or *Next 10*) pulls the
   next 10 results for that node, so the graph gets richer one pivot at a time.
 - **Phishing URL nodes** expand differently: they load the page's `phishing_details`
@@ -38,17 +41,21 @@ The key stays on the server side of this app and is never sent to the browser.
   to find other pages with the same tracker, favicon or file.
 - *Latest 10* adds the newest phishing URLs. *Export* / *Import* save and restore a graph as JSON.
 
-| Node type | Example value | Expanding it pulls |
-|---|---|---|
-| Phishing URL | full URL or SHA-256 hash | page details + contacted hosts and files |
-| URL contains | `paypal` | latest URLs containing the keyword |
-| Page title | `Account Suspended` | latest URLs with that exact title |
-| Host / Domain | `login.example.com` / `example.com` | latest URLs on it |
-| IP address / ASN / Country / TLD | `104.21.63.133` / `AS13335` / `BR` / `top` | latest URLs there |
-| GTM ID / GA ID / FB Pixel ID | `GTM-ABC1234` | latest pages using that tracker |
-| Favicon hash / Body hash | SHA-256 | latest pages with the same favicon or identical HTML |
-| Contacted host | `cdn.example.net` | latest pages that load resources from it |
-| File hash | SHA-256 | latest pages that load that exact file |
+| Node type | Match | Example value | Expanding it pulls |
+|---|---|---|---|
+| Phishing URL | equals | full URL or SHA-256 hash | page details + contacted hosts and files |
+| | contains | `paypal` | latest URLs containing the keyword |
+| Page title | equals / contains | `Account Suspended` / `suspended` | latest URLs with that title |
+| Host | equals / contains | `login.example.com` / `secure-login` | latest URLs on matching hosts |
+| Domain | equals / contains | `example.com` / `paypal` | latest URLs on matching registered domains |
+| TLD | equals / contains | `top` / `co` | latest URLs under matching TLDs |
+| IP address / ASN / Country | equals | `104.21.63.133` / `AS13335` / `BR` | latest URLs there |
+| GTM ID / GA ID / FB Pixel ID | equals | `GTM-ABC1234` | latest pages using that tracker |
+| Favicon hash / Body hash | equals | SHA-256 | latest pages with the same favicon or identical HTML |
+| Contacted host | equals / contains | `cdn.example.net` / `googleapis` | latest pages that load resources from matching hosts |
+| File hash | equals | SHA-256 | latest pages that load that exact file |
+
+*Contains* on a domain with a dot (`paypal.com`) means "name contains `paypal`, TLD is `com`".
 
 Each expansion costs 1 to 3 API calls; the sidebar shows how many this session has used.
 
@@ -81,7 +88,7 @@ Then ask, for example:
 
 | Tool | What it does |
 |---|---|
-| `graph_add(type, value, expand=True, size=10)` | add a node and pull its latest results |
+| `graph_add(type, value, match="equals", expand=True, size=10)` | add a node (or a `contains` search) and pull its latest results |
 | `graph_expand(node_id, size=10)` | next page of results for a node (URL nodes: details + requests) |
 | `graph_add_records(records, link_to=None)` | draw records Claude already got from the PhishStats MCP, at no API cost |
 | `graph_latest(size)` | add the newest phishing URLs |
@@ -123,3 +130,7 @@ Claude can build the graph, API key support for api.phishstats.info.
 
 v3.1 - UI restyled to the phishstats.info visual identity (colors, Geist type, logo); the UI
 prompts for an API key when none is configured.
+
+v3.2 - URL, page title, host, domain, TLD and contacted host can be searched by *equals* or
+*contains*, chosen when the node is added; the separate "URL contains" type is gone (old exports
+still import).

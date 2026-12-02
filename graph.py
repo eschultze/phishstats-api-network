@@ -19,19 +19,27 @@ from phishstats_api import ApiError, PhishStatsClient, cond
 # ---------------------------------------------------------------------------
 # Node types. `source` says which table answers "show me the last N results
 # for this node": phishing, phishing_details or phishing_requests.
+# Types with a `contains` entry can also be searched by substring: such a node
+# is a search ("host contains paypal"), drawn as a star, not an entity.
 # ---------------------------------------------------------------------------
 NODE_TYPES: dict[str, dict[str, Any]] = {
     "url":          {"label": "Phishing URL", "color": "#8468f5", "shape": "dot", "source": "enrich",
                      "hint": "a phishing URL (exact) or its SHA-256 hash",
-                     "expand": "page details (trackers, favicon, body hash) and the hosts and files the page loads"},
-    "url_contains": {"label": "URL contains", "color": "#ecedee", "shape": "star", "source": "phishing",
-                     "hint": "a keyword, e.g. a brand: paypal", "expand": "latest URLs containing the keyword"},
+                     "expand": "page details (trackers, favicon, body hash) and the hosts and files the page loads",
+                     "contains": "a keyword in the URL, e.g. a brand: paypal",
+                     "expand_contains": "latest URLs containing the keyword"},
     "title":        {"label": "Page title", "color": "#c4b5fd", "shape": "box", "source": "phishing",
-                     "hint": "exact page title", "expand": "latest URLs with this title"},
+                     "hint": "exact page title", "expand": "latest URLs with this title",
+                     "contains": "part of a page title, e.g. suspended",
+                     "expand_contains": "latest URLs whose title contains the text"},
     "host":         {"label": "Host", "color": "#34d399", "shape": "dot", "source": "phishing",
-                     "hint": "e.g. login.example.com", "expand": "latest URLs on this host"},
+                     "hint": "e.g. login.example.com", "expand": "latest URLs on this host",
+                     "contains": "part of a host name, e.g. secure-login",
+                     "expand_contains": "latest URLs whose host contains the text"},
     "domain":       {"label": "Domain", "color": "#fb923c", "shape": "dot", "source": "phishing",
-                     "hint": "e.g. example.com", "expand": "latest URLs on this registered domain"},
+                     "hint": "e.g. example.com", "expand": "latest URLs on this registered domain",
+                     "contains": "part of the domain name, e.g. paypal (or paypal.com: name contains paypal, TLD com)",
+                     "expand_contains": "latest URLs whose registered domain contains the text"},
     "ip":           {"label": "IP address", "color": "#60a5fa", "shape": "diamond", "source": "phishing",
                      "hint": "e.g. 104.21.63.133", "expand": "latest URLs hosted on this IP"},
     "asn":          {"label": "ASN", "color": "#f87171", "shape": "triangle", "source": "phishing",
@@ -39,7 +47,9 @@ NODE_TYPES: dict[str, dict[str, Any]] = {
     "country":      {"label": "Country", "color": "#94a3b8", "shape": "square", "source": "phishing",
                      "hint": "2-letter code, e.g. BR", "expand": "latest URLs hosted in this country"},
     "tld":          {"label": "TLD", "color": "#fcd34d", "shape": "square", "source": "phishing",
-                     "hint": "e.g. top", "expand": "latest URLs under this TLD"},
+                     "hint": "e.g. top", "expand": "latest URLs under this TLD",
+                     "contains": "part of a TLD, e.g. co (matches co, com, co.uk...)",
+                     "expand_contains": "latest URLs whose TLD contains the text"},
     "gtm":          {"label": "GTM ID", "color": "#e879f9", "shape": "hexagon", "source": "details",
                      "hint": "e.g. GTM-ABC1234", "expand": "latest pages using this GTM container"},
     "ga":           {"label": "GA ID", "color": "#e879f9", "shape": "hexagon", "source": "details",
@@ -52,7 +62,9 @@ NODE_TYPES: dict[str, dict[str, Any]] = {
                      "hint": "SHA-256 of the HTML body", "expand": "latest pages with an identical body"},
     "req_host":     {"label": "Contacted host", "color": "#a3e635", "shape": "dot", "source": "requests",
                      "hint": "a host that phishing pages load resources from",
-                     "expand": "latest pages that load resources from this host"},
+                     "expand": "latest pages that load resources from this host",
+                     "contains": "part of a contacted host name, e.g. googleapis",
+                     "expand_contains": "latest pages that load resources from a host containing the text"},
     "file":         {"label": "File hash", "color": "#a3e635", "shape": "hexagon", "source": "requests",
                      "hint": "SHA-256 of a CSS/JS/image file", "expand": "latest pages that load this exact file"},
 }
@@ -64,6 +76,20 @@ DETAILS_FIELD = {"gtm": ("gtm_ids", "like"), "ga": ("google_analytics_ids", "lik
                  "fbpixel": ("facebook_pixel_ids", "like"), "favicon": ("favicon_hash", "eq"),
                  "body": ("body_hash", "eq")}
 REQUESTS_FIELD = {"req_host": "host", "file": "content_hash"}
+
+# How a node's value is matched: "eq" (equals) or "like" (contains).
+_MATCH_ALIASES = {"eq": "eq", "equal": "eq", "equals": "eq", "exact": "eq",
+                  "like": "like", "contain": "like", "contains": "like"}
+
+
+def parse_match(ntype: str, match: Any) -> str:
+    m = _MATCH_ALIASES.get(str(match or "eq").strip().lower())
+    if m is None:
+        raise ValueError(f"unknown match {match!r}; use 'equals' or 'contains'")
+    if m == "like" and "contains" not in NODE_TYPES.get(ntype, {}):
+        can = ", ".join(t for t, d in NODE_TYPES.items() if "contains" in d)
+        raise ValueError(f"{ntype} can only be matched exactly; 'contains' works for: {can}")
+    return m
 
 MAX_FILES_PER_PAGE = 8
 MAX_REQ_HOSTS_PER_PAGE = 10
@@ -124,12 +150,20 @@ class Node:
     exhausted: bool = False   # last expansion returned nothing new
     x: float | None = None
     y: float | None = None
+    match: str = "eq"         # "like": a "contains" search node rather than an entity
+
+    @property
+    def kind(self) -> str:
+        """Human name of the node's type, e.g. "Host" or "Host contains"."""
+        label = NODE_TYPES[self.type]["label"]
+        return f"{label} contains" if self.match == "like" else label
 
     def to_json(self) -> dict[str, Any]:
         t = NODE_TYPES.get(self.type, {})
-        return {"id": self.id, "type": self.type, "value": self.value, "label": self.label,
+        return {"id": self.id, "type": self.type, "match": self.match, "value": self.value, "label": self.label,
                 "props": self.props, "pages_loaded": self.pages_loaded, "exhausted": self.exhausted,
-                "color": t.get("color"), "shape": t.get("shape"), "x": self.x, "y": self.y}
+                "color": t.get("color"), "shape": "star" if self.match == "like" else t.get("shape"),
+                "x": self.x, "y": self.y}
 
 
 class Graph:
@@ -168,22 +202,28 @@ class Graph:
         self.publish({"op": "status", "message": message, "level": level, "actor": ACTOR.get(), "ts": time.time()})
 
     # --- primitives -----------------------------------------------------
-    def node_id(self, ntype: str, value: Any) -> str:
-        return f"{ntype}:{normalize(ntype, value)}"
+    def node_id(self, ntype: str, value: Any, match: str = "eq") -> str:
+        # "host:x" is the host x; "host~:x" is the search "host contains x".
+        return f"{ntype}{'~' if match == 'like' else ''}:{normalize(ntype, value)}"
 
     def add_node(self, ntype: str, value: Any, label: str | None = None,
-                 props: dict[str, Any] | None = None, x: float | None = None, y: float | None = None) -> Node | None:
+                 props: dict[str, Any] | None = None, x: float | None = None, y: float | None = None,
+                 match: str = "eq") -> Node | None:
+        if ntype == "url_contains":  # pre-3.2 type, kept for MCP calls and old exports
+            ntype, match = "url", "like"
         if ntype not in NODE_TYPES:
             raise ValueError(f"unknown node type {ntype!r}; valid: {', '.join(NODE_TYPES)}")
+        match = parse_match(ntype, match)
         v = normalize(ntype, value)
         if not v or v.lower() in ("none", "null"):
             return None
-        nid = f"{ntype}:{v}"
+        nid = self.node_id(ntype, v, match)
         node = self.nodes.get(nid)
         if node is None:
             if len(self.nodes) >= MAX_NODES:
                 raise ValueError(f"graph limit of {MAX_NODES} nodes reached; remove nodes or clear the graph")
-            node = Node(nid, ntype, v, label or short(v), dict(props or {}), x=x, y=y)
+            node = Node(nid, ntype, v, label or (f"*{short(v, 38)}*" if match == "like" else short(v)),
+                        dict(props or {}), x=x, y=y, match=match)
             self.nodes[nid] = node
             self._batch_nodes[nid] = node
         elif props:
@@ -232,14 +272,21 @@ class Graph:
 
     def load(self, data: dict[str, Any]) -> dict[str, int]:
         """Import a snapshot produced by snapshot() (e.g. an exported JSON file)."""
+        ids: dict[str, str] = {}  # id in the file -> id here (pre-3.2 "url_contains:x" becomes "url~:x")
         for n in data.get("nodes", [])[:MAX_NODES]:
-            if n.get("type") in NODE_TYPES and n.get("value"):
-                node = self.add_node(n["type"], n["value"], n.get("label"), n.get("props") or {},
-                                     n.get("x"), n.get("y"))
+            if (n.get("type") in NODE_TYPES or n.get("type") == "url_contains") and n.get("value"):
+                try:
+                    node = self.add_node(n["type"], n["value"], n.get("label"), n.get("props") or {},
+                                         n.get("x"), n.get("y"), n.get("match") or "eq")
+                except ValueError:
+                    continue
                 if node:
                     node.pages_loaded = max(node.pages_loaded, int(n.get("pages_loaded") or 0))
+                    if n.get("id"):
+                        ids[str(n["id"])] = node.id
         for e in data.get("edges", []):
-            self.add_edge(self.nodes.get(e.get("from")), self.nodes.get(e.get("to")), str(e.get("kind", "link")))
+            a, b = str(e.get("from")), str(e.get("to"))
+            self.add_edge(self.nodes.get(ids.get(a, a)), self.nodes.get(ids.get(b, b)), str(e.get("kind", "link")))
         return self.flush()
 
     # --- API rows -> nodes ---------------------------------------------
@@ -334,27 +381,30 @@ class Graph:
             raise ValueError(f"no node {nid!r} in the graph")
         size = max(1, min(int(size), 100))
         page = node.pages_loaded + 1
-        t, v = node.type, node.value
-        self.status(f"Expanding {NODE_TYPES[t]['label']} {short(v, 60)} (page {page})…")
+        t, v, op = node.type, node.value, node.match
+        self.status(f"Expanding {node.kind} {short(v, 60)} (page {page})…")
         records: list[dict[str, Any]] = []
         more: bool | None = None
         try:
-            if t == "url":
+            if t == "url" and op == "eq":
                 return await self._enrich(node)
-            if t == "url_contains":
+            if t == "url":
                 records = await self.client.records(cond("url", "like", v), size, page)
             elif t == "domain":
+                # The API stores "example.com" as domain=example, tld=com.
                 name, _, tld = v.partition(".")
-                where = cond("domain", "eq", name) + ("~and" + cond("tld", "eq", tld) if tld else "")
+                where = cond("domain", op, name) if name else ""
+                if tld:
+                    where += ("~and" if where else "") + cond("tld", "eq", tld)
                 records = await self.client.records(where, size, page)
             elif t in PHISHING_FIELD:
-                records = await self.client.records(cond(PHISHING_FIELD[t], "eq", v), size, page)
+                records = await self.client.records(cond(PHISHING_FIELD[t], op, v), size, page)
             elif t in DETAILS_FIELD:
                 col, op = DETAILS_FIELD[t]
                 hashes = await self.client.details_hashes(cond(col, op, v), size, page)
                 records = await self.client.records_by_hashes(hashes) if hashes else []
             elif t in REQUESTS_FIELD:
-                hashes, more = await self.client.requests_hashes(cond(REQUESTS_FIELD[t], "eq", v), size, page)
+                hashes, more = await self.client.requests_hashes(cond(REQUESTS_FIELD[t], op, v), size, page)
                 records = await self.client.records_by_hashes(hashes) if hashes else []
         except ApiError as e:
             self.status(str(e), "error")
@@ -370,7 +420,7 @@ class Graph:
         node.exhausted = (not more) if more is not None else len(records) < size
         self._batch_nodes[node.id] = node
         changes = self.flush()
-        msg = f"{NODE_TYPES[t]['label']} {short(v, 40)}: {len(records)} results, {new} new URLs"
+        msg = f"{node.kind} {short(v, 40)}: {len(records)} results, {new} new URLs"
         self.status(msg + (" (no more results)" if node.exhausted else ""))
         return {"node": nid, "page": page, "results": len(records), "new_urls": new,
                 "more_available": not node.exhausted, "added": changes, "api_calls_total": self.client.calls}
@@ -417,7 +467,8 @@ class Graph:
             degree[e["to"]] = degree.get(e["to"], 0) + 1
         by_type: dict[str, int] = {}
         for n in self.nodes.values():
-            by_type[n.type] = by_type.get(n.type, 0) + 1
+            k = n.type + ("~contains" if n.match == "like" else "")
+            by_type[k] = by_type.get(k, 0) + 1
         # Pivots: non-URL nodes shared by more than one phishing URL are the interesting links.
         url_deg: dict[str, int] = {}
         for e in self.edges.values():
@@ -427,7 +478,7 @@ class Graph:
             elif b.startswith("url:") and not a.startswith("url:"):
                 url_deg[a] = url_deg.get(a, 0) + 1
         pivots = sorted((k for k, v in url_deg.items() if v > 1), key=lambda k: -url_deg[k])[:top]
-        unexpanded_urls = [n.id for n in self.nodes.values() if n.type == "url" and n.pages_loaded == 0]
+        unexpanded_urls = [n.id for n in self.nodes.values() if n.type == "url" and n.match == "eq" and n.pages_loaded == 0]
         return {
             "nodes": len(self.nodes), "edges": len(self.edges), "by_type": by_type,
             "shared_pivots": [{"id": k, "label": self.nodes[k].label, "urls": url_deg[k],
@@ -443,7 +494,8 @@ class Graph:
         if node is None:
             raise ValueError(f"no node {nid!r} in the graph")
         nb = [self.nodes[i] for i in self.neighbors(nid) if i in self.nodes]
-        return {**node.to_json(), "type_label": NODE_TYPES[node.type]["label"],
-                "expand_does": NODE_TYPES[node.type]["expand"],
+        t = NODE_TYPES[node.type]
+        return {**node.to_json(), "type_label": node.kind,
+                "expand_does": t["expand_contains"] if node.match == "like" else t["expand"],
                 "neighbors": [{"id": n.id, "type": n.type, "label": n.label} for n in nb[:200]],
                 "neighbor_count": len(nb)}
